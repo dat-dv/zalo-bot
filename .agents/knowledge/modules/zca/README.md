@@ -102,6 +102,11 @@ Requires `isListened` and `confirmationRules.allowReactions`; same self rules. E
 
 ## Media history sync (`syncThreadMediaHistory`)
 
+- `zca-media.util.ts` centralizes real-time/history recognition: `share.file` + legacy `sharefile` → file (all extensions accepted), photo/GIF/doodle → image, video → video, voice → audio. Checking only `sharefile` silently skipped real attachments (fixed 2026-11-30).
+- Both backup paths require `isListened` + `mediaBackup.enabled` and the category switch. History `mediaTypes` intersects those switches. The channel target always supplies custom Drive root, Photos album and suffix; original basenames keep their extension and get the suffix once. Sticker, location and web/Google Docs links remain outside file backup.
+- Metadata resolution prefers original URLs, including nested JSON `params`; document/video/GIF/voice thumbnails never stand in for unavailable originals. Image captions are not filenames. Missing download URLs and Drive errors log the channel/message; only Drive success marks media synced, so a failed attempt can be retried.
+- `common/utils/media-format.util.ts` infers MIME/extension from original names, common byte signatures, then URL hints; unknown extensions remain accepted as `application/octet-stream`. Drive and Photos receive the resolved extension, preserving original bytes rather than naming every image JPG or voice BIN. The existing 100 MB/120 s download bounds still apply; expired URLs cannot be recovered automatically.
+
 - `POST /api/zca/threads/:threadId/sync-media` with `SyncThreadMediaDto` (`limit` ≤ 500, `timeRange: SyncMediaTimeRange` = `all` | `1_month` | `2_months` | `3_months` | `6_months`, `sinceTimestamp`, `mediaTypes`).
 - Requires ZCA logged in (401 otherwise); group threads only (1-1 returns a message with zero counts).
 - Reads `getGroupChatHistory`; if Zalo's history API fails, falls back to buffered messages, else returns `warning: 'zalo_history_api_unavailable'`. Skips already-synced `msgId`s. Response `SyncThreadMediaResponse` (scanned/found/synced/skipped/failed counts).

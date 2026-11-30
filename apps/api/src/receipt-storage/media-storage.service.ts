@@ -7,6 +7,7 @@ import {
   type PhotosUploadResult,
 } from '../google/google-photos.service';
 import { GoogleAuthService } from '../google/google-auth.service';
+import { resolveMediaFormat } from '../common/utils/media-format.util';
 import {
   buildDriveFolderUrl,
   getChannelUploadFolder,
@@ -68,6 +69,7 @@ export class MediaStorageService {
     target: ChannelStorageTarget,
     options?: MediaUploadOptions & { occurredAt?: Date },
   ): Promise<DualUploadResult> {
+    options = { ...options, extension: resolveMediaFormat(buffer, options, 'jpg').extension };
     return this.uploadDual(target, 'bill', {
       drive: (folderPath) =>
         this.requireDrive().uploadReceipt(buffer, senderId, {
@@ -87,6 +89,7 @@ export class MediaStorageService {
     target: ChannelStorageTarget,
     options?: MediaUploadOptions,
   ): Promise<DualUploadResult> {
+    options = { ...options, extension: resolveMediaFormat(buffer, options, 'jpg').extension };
     return this.uploadDual(target, 'image', {
       drive: (folderPath) =>
         this.requireDrive().uploadImage(buffer, senderId, {
@@ -106,6 +109,7 @@ export class MediaStorageService {
     target: ChannelStorageTarget,
     options?: MediaUploadOptions,
   ): Promise<DualUploadResult> {
+    options = { ...options, extension: resolveMediaFormat(buffer, options, 'mp4').extension };
     return this.uploadDual(target, 'video', {
       drive: (folderPath) =>
         this.requireDrive().uploadVideo(buffer, senderId, {

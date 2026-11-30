@@ -465,3 +465,28 @@ void test('MediaStorageService keeps the upload result when recording the link f
   assert.equal(result.drive?.fileId, 'f1');
   assert.equal(result.driveError, undefined);
 });
+
+void test('channel image backup forwards the same actual format to both Drive and Photos', async () => {
+  const extensions: string[] = [];
+  const service = new MediaStorageService(
+    {
+      uploadImage: (_bytes: Buffer, _sender: string, options: { extension: string }) => {
+        extensions.push(`drive:${options.extension}`);
+        return Promise.resolve({ fileId: 'f', name: 'animation.gif' });
+      },
+      ensureFolderPath: () => Promise.resolve('root'),
+    } as unknown as GoogleDriveService,
+    {
+      uploadGeneralPhoto: (_bytes: Buffer, _sender: string, options: ChannelPhotoOptions) => {
+        extensions.push(`photos:${options.extension}`);
+        return Promise.resolve(photoResult(options));
+      },
+    } as unknown as GooglePhotosService,
+    sharedAuth(),
+    memoryLinks([recordedAlbum('album-1')]).service,
+  );
+  const result = await service.uploadImage('member', Buffer.from('GIF89a'), target);
+  assert.ok(result.drive);
+  assert.ok(result.photos);
+  assert.deepEqual(extensions, ['drive:gif', 'photos:gif']);
+});

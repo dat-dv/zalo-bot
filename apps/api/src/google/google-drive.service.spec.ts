@@ -158,3 +158,63 @@ void test('ensureFolderPath creates each folder once for concurrent uploads of o
   assert.equal(image, imageAgain);
   assert.notEqual(image, bill);
 });
+
+void test('media uploads preserve real formats instead of renaming all photos JPG or voice BIN', async () => {
+  const service = new GoogleDriveService({} as GoogleAuthService);
+  const uploads: import('./google-drive.service').UploadFileOptions[] = [];
+  Reflect.set(
+    service,
+    'uploadFile',
+    (options: import('./google-drive.service').UploadFileOptions) => {
+      uploads.push(options);
+      return Promise.resolve({ fileId: 'f', name: options.filename });
+    },
+  );
+  await service.uploadImage(Buffer.from('89504e470d0a1a0a', 'hex'), 'u');
+  await service.uploadImage(Buffer.from('GIF89a'), 'u');
+  await service.uploadDocument(Buffer.from('fff9506001600000', 'hex'), 'u');
+  await service.uploadDocument(Buffer.from('%PDF-1.4'), 'u', { filename: 'Report.pdf' });
+  await service.uploadDocument(Buffer.from('PK\u0003\u0004'), 'u', { filename: 'Report.xlsx' });
+  await service.uploadDocument(Buffer.from('raw'), 'u', { filename: 'archive.custom' });
+  assert.match(uploads[0].filename, /\.png$/);
+  assert.equal(uploads[0].mimeType, 'image/png');
+  assert.match(uploads[1].filename, /\.gif$/);
+  assert.equal(uploads[1].mimeType, 'image/gif');
+  assert.match(uploads[2].filename, /\.aac$/);
+  assert.equal(uploads[2].mimeType, 'audio/aac');
+  assert.equal(uploads[3].filename, 'Report.pdf');
+  assert.equal(uploads[3].mimeType, 'application/pdf');
+  assert.equal(
+    uploads[4].mimeType,
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  );
+  assert.equal(uploads[5].filename, 'archive.custom');
+  assert.equal(uploads[5].mimeType, 'application/octet-stream');
+});
+
+void test('original attachment names also honor the configured group suffix', async () => {
+  const service = new GoogleDriveService({} as GoogleAuthService);
+  const names: string[] = [];
+  Reflect.set(service, 'uploadFile', (options: { filename: string }) => {
+    names.push(options.filename);
+    return Promise.resolve({ fileId: 'f', name: options.filename });
+  });
+  await service.uploadDocument(Buffer.from('pdf'), 'u', {
+    filename: 'Hợp đồng.pdf',
+    suffix: '_family',
+  });
+  await service.uploadImage(Buffer.from('png'), 'u', { filename: 'photo.png', suffix: '_family' });
+  await service.uploadVideo(Buffer.from('mp4'), 'u', { filename: 'clip.mp4', suffix: '_family' });
+  await service.uploadDocument(Buffer.from('txt'), 'u', { filename: 'README', suffix: '_family' });
+  await service.uploadDocument(Buffer.from('pdf'), 'u', {
+    filename: 'Hợp đồng_family.pdf',
+    suffix: '_family',
+  });
+  assert.deepEqual(names, [
+    'Hợp đồng_family.pdf',
+    'photo_family.png',
+    'clip_family.mp4',
+    'README_family',
+    'Hợp đồng_family.pdf',
+  ]);
+});

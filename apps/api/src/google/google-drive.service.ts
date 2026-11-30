@@ -2,6 +2,7 @@ import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { google, drive_v3 } from 'googleapis';
 import { Readable } from 'node:stream';
 import { GoogleAuthService } from './google-auth.service';
+import { appendFileSuffix, resolveMediaFormat } from '../common/utils/media-format.util';
 
 export interface DriveUploadResult {
   fileId: string;
@@ -267,7 +268,7 @@ export class GoogleDriveService {
     const date = options?.occurredAt || new Date();
     const ym = this.getYearMonthString(date);
     const ts = this.getFormattedTimestamp(date);
-    const ext = (options?.extension || 'jpg').replace(/^\./, '');
+    const { extension: ext, mimeType } = resolveMediaFormat(buffer, options, 'jpg');
     const suffix = options?.suffix ? `_${options.suffix.replace(/^_/, '')}` : '';
     const filename = `bill_${ts}_${senderId}${suffix}.${ext}`;
     const folderPath = options?.folderPath
@@ -279,7 +280,7 @@ export class GoogleDriveService {
     return this.uploadFile(
       {
         filename,
-        mimeType: ext === 'png' ? 'image/png' : 'image/jpeg',
+        mimeType,
         content: buffer,
         folderPath,
         description: options?.note || `Hóa đơn từ người dùng Zalo ID: ${senderId}`,
@@ -308,10 +309,12 @@ export class GoogleDriveService {
     const now = new Date();
     const ym = this.getYearMonthString(now);
     const ts = this.getFormattedTimestamp(now);
-    const ext = (options?.extension || 'jpg').replace(/^\./, '');
+    const { extension: ext, mimeType } = resolveMediaFormat(buffer, options, 'jpg');
     const suffix = options?.suffix ? `_${options.suffix.replace(/^_/, '')}` : '';
     const msgPart = options?.msgId ? `_${options.msgId}` : '';
-    const filename = options?.filename || `image_${ts}_${senderId}${msgPart}${suffix}.${ext}`;
+    const filename = options?.filename
+      ? appendFileSuffix(options.filename, suffix)
+      : `image_${ts}_${senderId}${msgPart}${suffix}.${ext}`;
     const folderPath = options?.folderPath
       ? options.folderPath.includes(ym)
         ? options.folderPath
@@ -327,7 +330,7 @@ export class GoogleDriveService {
     return this.uploadFile(
       {
         filename,
-        mimeType: ext === 'png' ? 'image/png' : 'image/jpeg',
+        mimeType,
         content: buffer,
         folderPath,
         description,
@@ -356,10 +359,12 @@ export class GoogleDriveService {
     const now = new Date();
     const ym = this.getYearMonthString(now);
     const ts = this.getFormattedTimestamp(now);
-    const ext = (options?.extension || 'mp4').replace(/^\./, '');
+    const { extension: ext, mimeType } = resolveMediaFormat(buffer, options, 'mp4');
     const suffix = options?.suffix ? `_${options.suffix.replace(/^_/, '')}` : '';
     const msgPart = options?.msgId ? `_${options.msgId}` : '';
-    const filename = options?.filename || `video_${ts}_${senderId}${msgPart}${suffix}.${ext}`;
+    const filename = options?.filename
+      ? appendFileSuffix(options.filename, suffix)
+      : `video_${ts}_${senderId}${msgPart}${suffix}.${ext}`;
     const folderPath = options?.folderPath
       ? options.folderPath.includes(ym)
         ? options.folderPath
@@ -375,7 +380,7 @@ export class GoogleDriveService {
     return this.uploadFile(
       {
         filename,
-        mimeType: 'video/mp4',
+        mimeType,
         content: buffer,
         folderPath,
         description,
@@ -405,10 +410,12 @@ export class GoogleDriveService {
     const now = new Date();
     const ym = this.getYearMonthString(now);
     const ts = this.getFormattedTimestamp(now);
-    const ext = (options?.extension || 'bin').replace(/^\./, '');
+    const { extension: ext, mimeType } = resolveMediaFormat(buffer, options, 'bin');
     const suffix = options?.suffix ? `_${options.suffix.replace(/^_/, '')}` : '';
     const msgPart = options?.msgId ? `_${options.msgId}` : '';
-    const filename = options?.filename || `file_${ts}_${senderId}${msgPart}${suffix}.${ext}`;
+    const filename = options?.filename
+      ? appendFileSuffix(options.filename, suffix)
+      : `file_${ts}_${senderId}${msgPart}${suffix}.${ext}`;
     const folderPath = options?.folderPath
       ? options.folderPath.includes(ym)
         ? options.folderPath
@@ -424,7 +431,7 @@ export class GoogleDriveService {
     return this.uploadFile(
       {
         filename,
-        mimeType: options?.mimeType || 'application/octet-stream',
+        mimeType,
         content: buffer,
         folderPath,
         description,

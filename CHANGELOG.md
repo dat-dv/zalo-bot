@@ -1,5 +1,11 @@
 # Changelog
 
+## [v1.0.239] - 2026-11-30
+
+- Sửa sao lưu mọi tệp đính kèm, GIF, ảnh vẽ và định dạng ghi âm lên Drive.
+- Sao lưu thời gian thực và lịch sử tuân theo cấu hình từng nhóm; giữ đúng thư mục, album và hậu tố file.
+- Bổ sung test định dạng, công tắc sao lưu, chống trùng và tải lại sau lỗi.
+
 ## [v1.0.238] - 2026-11-17
 
 - Cập nhật hệ thống.

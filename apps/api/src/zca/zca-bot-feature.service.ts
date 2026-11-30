@@ -48,6 +48,8 @@ import type { OcrService } from '../ocr/ocr.service';
 import { cleanBotMention } from './text/bot-mention.util';
 import { ChatMemoryService } from './memory/chat-memory.service';
 import { ImageTextMemoryService } from './memory/image-text-memory.service';
+import { extractMediaMeta, mediaCategory } from './zca-media.util';
+export { extractMediaMeta } from './zca-media.util';
 
 /** Per-thread memory settings for the text pipeline. */
 function toAgentMemory(config: ThreadBotConfig): Pick<AgentInput, 'longTermMemory'> {
@@ -69,42 +71,6 @@ function formatErrorMessage(err: unknown): string {
     return err;
   }
   return JSON.stringify(err);
-}
-
-export function extractMediaMeta(content: unknown): { url: string | null; filename?: string } {
-  if (!content) return { url: null };
-  if (typeof content === 'string') {
-    try {
-      const parsed: unknown = JSON.parse(content);
-      return extractMediaMeta(parsed);
-    } catch {
-      if (content.startsWith('http://') || content.startsWith('https://')) {
-        return { url: content };
-      }
-      return { url: null };
-    }
-  }
-  if (typeof content === 'object') {
-    const obj = content as Record<string, unknown>;
-    const url =
-      (typeof obj.href === 'string' && obj.href) ||
-      (typeof obj.url === 'string' && obj.url) ||
-      (typeof obj.hdUrl === 'string' && obj.hdUrl) ||
-      (typeof obj.thumb === 'string' && obj.thumb) ||
-      (typeof obj.link === 'string' && obj.link) ||
-      (typeof obj.voiceUrl === 'string' && obj.voiceUrl) ||
-      (typeof obj.fileUrl === 'string' && obj.fileUrl) ||
-      null;
-
-    const filename =
-      (typeof obj.title === 'string' && obj.title) ||
-      (typeof obj.fileName === 'string' && obj.fileName) ||
-      (typeof obj.name === 'string' && obj.name) ||
-      undefined;
-
-    return { url, filename };
-  }
-  return { url: null };
 }
 
 export function extractMediaUrl(content: unknown): string | null {
@@ -228,9 +194,6 @@ export function stripBotMentions(
 
 const OCR_CONTEXT_MAX_CHARS = 2000;
 const DEFAULT_IMAGE_INSTRUCTION = 'Ghi nhận hóa đơn này';
-/** Message types whose own media may be backed up, read or uploaded (see `ownMediaFetch`). */
-const OWN_MEDIA_MSG_TYPES = new Set(['chat.photo', 'chat.video.msg', 'sharefile', 'chat.voice']);
-
 /** Builds a neutral LLM prompt: the image may be a bill, a menu, a poster or a schedule. */
 export function buildImageOcrPrompt(ocrText: string, instruction: string): string {
   const request = instruction.trim() || DEFAULT_IMAGE_INSTRUCTION;
@@ -248,7 +211,7 @@ export function buildImageOcrPrompt(ocrText: string, instruction: string): strin
 export function getCaptionOrText(message: Message): string {
   const msgType = message.data?.msgType;
   const content = message.data?.content;
-  if (msgType === 'chat.photo' || msgType === 'chat.video.msg' || msgType === 'sharefile') {
+  if (mediaCategory(msgType)) {
     if (typeof content === 'string') {
       try {
         const parsed: unknown = JSON.parse(content);
@@ -856,7 +819,7 @@ export class ZcaBotFeatureService implements ZcaPlugin, OnModuleInit, OnModuleDe
     const memory = config.chatMemory;
     if (!this.imageTextMemoryService || message.data?.msgType !== 'chat.photo') return;
     if (!memory?.readImageText || !memory.enabled) return;
-    const { url } = extractMediaMeta(message.data?.content);
+    const { url } = extractMediaMeta(message.data?.content, message.data?.msgType);
     if (!url) return;
     this.imageTextMemoryService.enqueue({
       channelId: message.threadId,
@@ -874,8 +837,8 @@ export class ZcaBotFeatureService implements ZcaPlugin, OnModuleInit, OnModuleDe
    */
   private ownMediaFetch(message: Message): (() => Promise<Buffer>) | undefined {
     const msgType = message.data?.msgType || '';
-    if (!OWN_MEDIA_MSG_TYPES.has(msgType)) return undefined;
-    const { url } = extractMediaMeta(message.data?.content);
+    if (!mediaCategory(msgType)) return undefined;
+    const { url } = extractMediaMeta(message.data?.content, message.data?.msgType);
     return url ? memoizeMediaFetch(url) : undefined;
   }
 
@@ -1063,10 +1026,11 @@ export class ZcaBotFeatureService implements ZcaPlugin, OnModuleInit, OnModuleDe
     }
 
     // 3. Feature: Auto Media Backup to Google Drive
-    const isImage = msgType === 'chat.photo';
-    const isVideo = msgType === 'chat.video.msg';
-    const isFile = msgType === 'sharefile';
-    const isAudio = msgType === 'chat.voice';
+    const category = mediaCategory(msgType);
+    const isImage = category === 'image';
+    const isVideo = category === 'video';
+    const isFile = category === 'file';
+    const isAudio = category === 'audio';
 
     const shouldBackup =
       config.mediaBackup.enabled &&
@@ -1082,9 +1046,16 @@ export class ZcaBotFeatureService implements ZcaPlugin, OnModuleInit, OnModuleDe
           `[ZcaBotFeature] Media với msgId "${msgId}" đã được sao lưu trước đó, bỏ qua backup để tránh trùng lặp.`,
         );
       } else {
-        const { url: mediaUrl, filename: originalFilename } = extractMediaMeta(
-          message.data?.content,
-        );
+        const {
+          url: mediaUrl,
+          filename: originalFilename,
+          extension,
+        } = extractMediaMeta(message.data?.content, msgType);
+        if (!mediaUrl) {
+          this.logger.warn(
+            `[ZcaBotFeature] Cannot back up ${msgType} in thread ${threadId} (msgId: ${msgId || 'unknown'}): missing media URL.`,
+          );
+        }
         if (mediaUrl && this.mediaStorageService) {
           try {
             const mediaLabel = isImage
@@ -1105,6 +1076,7 @@ export class ZcaBotFeatureService implements ZcaPlugin, OnModuleInit, OnModuleDe
             const uploadOptions = {
               msgId: msgId || undefined,
               filename: originalFilename,
+              extension,
               note: `Tự động sao lưu từ ${displayName || senderId} trong nhóm ${config.threadName || threadId}`,
             };
 
@@ -1132,6 +1104,11 @@ export class ZcaBotFeatureService implements ZcaPlugin, OnModuleInit, OnModuleDe
               );
             }
 
+            if (dualResult.driveError) {
+              this.logger.warn(
+                `[ZcaBotFeature] Drive backup failed in thread ${threadId} (msgId: ${msgId || 'unknown'}): ${dualResult.driveError}`,
+              );
+            }
             if (dualResult.drive?.fileId && msgId) {
               await this.markMediaSynced(threadId, msgId);
             }
@@ -1271,8 +1248,8 @@ export class ZcaBotFeatureService implements ZcaPlugin, OnModuleInit, OnModuleDe
     }
 
     // 6. Direct Image Message Processing
-    if (isImage) {
-      const { url: mediaUrl } = extractMediaMeta(message.data?.content);
+    if (msgType === 'chat.photo') {
+      const { url: mediaUrl } = extractMediaMeta(message.data?.content, message.data?.msgType);
 
       // Image with a caption that addresses the bot (tagged @bot in group or captioned in 1-1)
       if (mediaUrl) {
@@ -1329,7 +1306,7 @@ export class ZcaBotFeatureService implements ZcaPlugin, OnModuleInit, OnModuleDe
 
     // 7. Direct Video Processing
     if (isVideo) {
-      const { url: videoUrl } = extractMediaMeta(message.data?.content);
+      const { url: videoUrl } = extractMediaMeta(message.data?.content, message.data?.msgType);
       if (videoUrl && this.mediaStorageService) {
         try {
           await api.sendMessage(
@@ -1488,6 +1465,18 @@ export class ZcaBotFeatureService implements ZcaPlugin, OnModuleInit, OnModuleDe
       };
     }
 
+    if (!config.isListened || !config.mediaBackup.enabled) {
+      return {
+        threadId,
+        scannedCount: 0,
+        foundCount: 0,
+        syncedCount: 0,
+        skippedCount: 0,
+        failedCount: 0,
+        message: 'Kênh chưa bật lắng nghe hoặc sao lưu media. Vui lòng kiểm tra cấu hình nhóm.',
+      };
+    }
+
     // Resolve time range cutoff and count limit
     let cutoffTime = 0;
     let defaultCount = 100;
@@ -1523,10 +1512,10 @@ export class ZcaBotFeatureService implements ZcaPlugin, OnModuleInit, OnModuleDe
 
     const requestedLimit = Math.min(Math.max(options?.limit ?? defaultCount, 1), 500);
     const mediaTypes = options?.mediaTypes || ['image', 'video', 'file', 'audio'];
-    const allowImage = mediaTypes.includes('image');
-    const allowVideo = mediaTypes.includes('video');
-    const allowFile = mediaTypes.includes('file');
-    const allowAudio = mediaTypes.includes('audio');
+    const allowImage = config.mediaBackup.uploadImages && mediaTypes.includes('image');
+    const allowVideo = config.mediaBackup.uploadVideos && mediaTypes.includes('video');
+    const allowFile = config.mediaBackup.uploadFiles && mediaTypes.includes('file');
+    const allowAudio = config.mediaBackup.uploadAudios && mediaTypes.includes('audio');
 
     this.logger.log(
       `[ZcaBotFeature] Bắt đầu quét lịch sử cho thread ${threadId} (limit: ${requestedLimit}, timeRange: ${options?.timeRange || 'custom'}, types: ${mediaTypes.join(',')})...`,
@@ -1575,10 +1564,11 @@ export class ZcaBotFeatureService implements ZcaPlugin, OnModuleInit, OnModuleDe
       }
 
       const msgType = readTextField(msgData.msgType);
-      const isImage = msgType === 'chat.photo';
-      const isVideo = msgType === 'chat.video.msg';
-      const isFile = msgType === 'sharefile';
-      const isAudio = msgType === 'chat.voice';
+      const category = mediaCategory(msgType);
+      const isImage = category === 'image';
+      const isVideo = category === 'video';
+      const isFile = category === 'file';
+      const isAudio = category === 'audio';
 
       const isMatchingType =
         (isImage && allowImage) ||
@@ -1597,7 +1587,11 @@ export class ZcaBotFeatureService implements ZcaPlugin, OnModuleInit, OnModuleDe
         continue;
       }
 
-      const { url: mediaUrl, filename: originalFilename } = extractMediaMeta(msgData.content);
+      const {
+        url: mediaUrl,
+        filename: originalFilename,
+        extension,
+      } = extractMediaMeta(msgData.content, msgType);
       if (!mediaUrl || !this.mediaStorageService) {
         failedCount++;
         continue;
@@ -1613,6 +1607,7 @@ export class ZcaBotFeatureService implements ZcaPlugin, OnModuleInit, OnModuleDe
         const uploadOptions = {
           msgId: msgId || undefined,
           filename: originalFilename,
+          extension,
           note: `Sao lưu lịch sử từ ${displayName || senderId} trong nhóm ${config.threadName || threadId}`,
         };
 

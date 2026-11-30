@@ -50,6 +50,63 @@ void test('extractMediaUrl extracts url correctly from string or json or object'
   assert.equal(extractMediaUrl(null), null);
 });
 
+for (const msgType of ['share.file', 'sharefile']) {
+  for (const source of ['realtime', 'history'] as const) {
+    void test(`PDF backup preserves file bytes and name for ${msgType} from ${source}`, async () => {
+      const threadId = `pdf-backup-${source}-${msgType}`;
+      const configs = new ThreadConfigService();
+      await configs.updateConfig(threadId, {
+        threadType: 'group',
+        isListened: true,
+        mediaBackup: { enabled: true, uploadFiles: true },
+      });
+      const pdf = Buffer.from('%PDF-1.4\nfixture');
+      const filename = 'Thông báo 19.11.2026.pdf';
+      const message = {
+        threadId,
+        type: ThreadType.Group,
+        isSelf: false,
+        data: {
+          msgId: 'pdf-1',
+          msgType,
+          uidFrom: 'member-1',
+          content: {
+            title: filename,
+            href: `data:application/pdf;base64,${pdf.toString('base64')}`,
+          },
+        },
+      } as unknown as Message;
+      const uploads: Array<{ buffer: Buffer; filename?: string; channelId: string }> = [];
+      const storage = {
+        uploadFile: (
+          _sender: string,
+          buffer: Buffer,
+          target: { channelId: string },
+          options: { filename?: string },
+        ) => {
+          uploads.push({ buffer, filename: options.filename, channelId: target.channelId });
+          return Promise.resolve({ drive: { fileId: 'pdf-drive-id' } });
+        },
+      } as unknown as import('../receipt-storage/media-storage.service').MediaStorageService;
+      const service = new ZcaBotFeatureService(configs, storage);
+
+      if (source === 'realtime') {
+        await service.onMessage(message, {} as API);
+      } else {
+        service.setZcaService({
+          isLoggedIn: () => true,
+          getGroupChatHistory: () => Promise.resolve({ groupMsgs: [message], more: 0 }),
+        } as unknown as ZcaService);
+        const result = await service.syncThreadMediaHistory(threadId, { mediaTypes: ['file'] });
+        assert.equal(result.foundCount, 1, 'PDF must be recognized as a file in history');
+        assert.equal(result.syncedCount, 1, 'PDF must be uploaded from history');
+      }
+
+      assert.deepEqual(uploads, [{ buffer: pdf, filename, channelId: threadId }]);
+    });
+  }
+}
+
 void test('ZcaBotFeatureService ignores messages from unlistened threads', async () => {
   const configService = new ThreadConfigService();
   const service = new ZcaBotFeatureService(configService);
@@ -975,6 +1032,7 @@ void test('ZcaBotFeatureService syncThreadMediaHistory filters messages by timeR
   await configService.updateConfig(threadId, {
     threadType: 'group',
     isListened: true,
+    mediaBackup: { enabled: true, uploadImages: true },
   });
 
   const uploadedFiles: { id: string; msgId?: string }[] = [];
@@ -1050,6 +1108,7 @@ void test('ZcaBotFeatureService syncThreadMediaHistory handles Zalo API 404 grac
   await configService.updateConfig(threadId, {
     threadType: 'group',
     isListened: true,
+    mediaBackup: { enabled: true, uploadImages: true },
   });
 
   const mockZcaService = {
